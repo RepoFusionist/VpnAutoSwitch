@@ -535,6 +535,15 @@ internal fun LazyListScope.settingsItems(
                     onCheckedChange = { state.save(state.config.copy(allowVpnUi = it)) },
                 )
                 SettingsSwitch(
+                    title = "后台启动 VPN 后再打开目标应用",
+                    summary = "从桌面打开目标应用时先后台连接 VPN。连通后继续打开，失败时最多等 6 秒也会打开应用。",
+                    icon = MiuixIcons.Show,
+                    checked = state.config.launchVpnBeforeTarget,
+                    onCheckedChange = {
+                        state.save(state.config.copy(launchVpnBeforeTarget = it))
+                    },
+                )
+                SettingsSwitch(
                     title = "断不开时强制停止 VPN 应用",
                     summary = "清除设置后 VPN 仍连着（例如你手动连上的），直接结束 VPN 应用进程",
                     icon = MiuixIcons.Delete,

@@ -74,6 +74,9 @@ internal object ConfigRepo {
 
     fun lastSource(): String = source
 
+    /** Hook 锁内只读内存快照；不触发 provider 跨进程查询。 */
+    fun peek(): Config? = cached
+
     /**
      * 记录本次配置来源，并在「来源或镜像时间变了」时写一次快照给 App。
      * 开机阶段 provider 起不来而一直用镜像时，App 的自检能直接看到「正在用 N 分钟前的配置」。

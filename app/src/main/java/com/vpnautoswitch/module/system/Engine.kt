@@ -727,6 +727,12 @@ internal object Engine {
 
     internal val pendingEvents = ArrayDeque<PendingEvent>()
 
+    /** 被暂缓、等待 VPN 隧道连通后再恢复启动的目标应用。 */
+    internal var pendingTargetLaunch: DeferredTargetLaunch? = null
+    internal var deferredFallbackPackage: String? = null
+    internal var manualClientPackage: String? = null
+    internal var manualClientGraceUntil = 0L
+
     /** 本轮是通过哪种外部方式发起启动的，连上后据此记住该客户端 */
     internal var pendingExternalMode: String? = null
 

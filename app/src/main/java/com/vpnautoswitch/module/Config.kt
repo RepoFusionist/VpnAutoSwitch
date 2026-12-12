@@ -35,6 +35,8 @@ data class Config(
     val dismissMode: String = DISMISS_ANY,
     /** 无法用后台方式拉起时，是否允许短暂打开 VPN 客户端界面（默认不允许） */
     val allowVpnUi: Boolean = false,
+    /** 点击目标应用图标时，先打开 VPN 客户端并等隧道连通，再继续启动目标应用 */
+    val launchVpnBeforeTarget: Boolean = true,
     /** 关闭后继续观察几秒，客户端自己把 VPN 拉回来时再关一次 */
     val offGuard: Boolean = true,
     /** 是否隐藏系统「始终开启的 VPN 已断开连接」通知 */
@@ -244,6 +246,7 @@ data class Config(
         // 旧版模块只认这个布尔：留着，免得它把「任意目标」读成「只断当前应用」
         o.put("anyDismiss", dismissMode != DISMISS_CURRENT)
         o.put("allowVpnUi", allowVpnUi)
+        o.put("launchVpnBeforeTarget", launchVpnBeforeTarget)
         o.put("offGuard", offGuard)
         o.put("hideVpnNotif", hideVpnNotification)
         o.put("glassBar", glassBottomBar)
@@ -367,6 +370,7 @@ data class Config(
                         legacyAny = o.optBoolean("anyDismiss", true),
                     ),
                     allowVpnUi = o.optBoolean("allowVpnUi", false),
+                    launchVpnBeforeTarget = o.optBoolean("launchVpnBeforeTarget", true),
                     offGuard = o.optBoolean("offGuard", true),
                     hideVpnNotification = o.optBoolean("hideVpnNotif", true),
                     glassBottomBar = o.optBoolean("glassBar", true),

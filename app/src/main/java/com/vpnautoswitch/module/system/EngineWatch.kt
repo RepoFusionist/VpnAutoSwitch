@@ -119,6 +119,13 @@ internal fun Engine.watchdogTick() {
         log(ctx, LogCat.DIAG, "$staleSuppressor is gone, auto vpn available again")
     }
 
+    // 目标启动已被挂起；连接完成/超时由 DeferredTargetLaunch 轮询器接管，
+    // 看门狗不能因为此刻目标进程尚未创建就把刚启动的 VPN 关掉。
+    if (pendingTargetLaunch != null) {
+        handler.postDelayed(watchdog, RECONCILE_CONNECTING_MS)
+        return
+    }
+
     // 这一拍由哪一组驱动。后面全部用这一组的等效配置：targets / wifiOn / 客户端
     // 都换成组里的，其余开关还是全局的
     val hit = raw.hitGroup(ruleProbe())

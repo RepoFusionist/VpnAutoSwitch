@@ -24,6 +24,10 @@ import com.vpnautoswitch.module.system.onProcessDied
 import com.vpnautoswitch.module.system.onTaskRemoved
 import com.vpnautoswitch.module.system.ProcessRecords
 import com.vpnautoswitch.module.system.TaskRecords
+import com.vpnautoswitch.module.system.deferTargetLaunch
+import com.vpnautoswitch.module.system.onClientIconLaunching
+import com.vpnautoswitch.module.system.replayingTargetLaunch
+import com.vpnautoswitch.module.system.shouldDeferTargetLaunch
 import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
@@ -182,9 +186,21 @@ class ModuleEntry : IXposedHookLoadPackage {
         val callback = object : XC_MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 try {
+                    // startActivity 可内层再走 startActivityAsUser，整个重放调用都要放行。
+                    if (replayingTargetLaunch.get() == true) return
                     val intent = param.args.firstOrNull { it is Intent } as? Intent ?: return
                     val pkg = intent.component?.packageName ?: intent.`package`
                     if (!pkg.isNullOrEmpty()) {
+                        if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER) &&
+                            Engine.onClientIconLaunching(pkg)
+                        ) return
+                        if ((param.method as? java.lang.reflect.Method)?.returnType == Int::class.javaPrimitiveType &&
+                            Engine.shouldDeferTargetLaunch(intent, pkg) && Engine.deferTargetLaunch(Intent(intent))
+                        ) {
+                            // START_SUCCESS = 0：吞掉本次启动，由 Engine 等 VPN 连通后用原 Intent 恢复。
+                            param.result = 0
+                            return
+                        }
                         Engine.onAppLaunching(pkg)
                         // 探测模式：记下目标客户端这次启动用的入口
                         if (pkg == Engine.probePackage) {

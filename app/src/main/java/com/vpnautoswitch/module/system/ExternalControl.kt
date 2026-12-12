@@ -1,5 +1,6 @@
 package com.vpnautoswitch.module.system
 
+import android.app.AppOpsManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -30,6 +31,69 @@ import com.vpnautoswitch.module.ModuleContract
  * 少一个 `_CLASH`。所以入口按客户端配置成候选列表，见 [ClientRecipe.startSuffixes]。
  */
 internal object ExternalControl {
+
+    private val clashActionPrefixes = listOf("com.github.metacubex.clash.meta", "com.github.kr328.clash")
+
+    /** 清单用于找组件；Clash 在运行时用实际包名拼接它接收的 action。 */
+    private fun clashControl(ctx: Context, pkg: String, verb: String): Intent? {
+        for (prefix in (listOf(pkg) + clashActionPrefixes).distinct()) {
+            val intent = Intent("$prefix.action.${verb}_CLASH").setPackage(pkg)
+                .addCategory(Intent.CATEGORY_DEFAULT)
+            val info = ctx.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+                ?.activityInfo ?: continue
+            if (info.packageName == pkg && info.exported && info.permission == null &&
+                info.name == "com.github.kr328.clash.ExternalControlActivity" &&
+                info.theme in setOf(
+                    android.R.style.Theme_NoDisplay,
+                    android.R.style.Theme_Translucent_NoTitleBar,
+                    android.R.style.Theme_Translucent_NoTitleBar_Fullscreen,
+                )
+            ) return intent.setComponent(ComponentName(pkg, info.name))
+                .setAction("$pkg.action.${verb}_CLASH")
+        }
+        return null
+    }
+
+    private fun sendClashControl(ctx: Context, intent: Intent) {
+        ctx.startActivity(intent.addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS or
+                Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION,
+        ))
+    }
+
+    private fun hasVpnConsent(ctx: Context, pkg: String): Boolean {
+        val uid = ctx.packageManager.getApplicationInfo(pkg, 0).uid
+        val ops = ctx.getSystemService(AppOpsManager::class.java)
+        if (ops?.checkOpNoThrow("android:activate_vpn", uid, pkg) == AppOpsManager.MODE_ALLOWED) return true
+        ModuleLog.append(ctx, "$pkg 缺少 VPN 授权，请在客户端手动连接一次")
+        return false
+    }
+
+    fun hasSilentClashControl(ctx: Context, pkg: String): Boolean =
+        pkg.isNotEmpty() && runCatching { clashControl(ctx, pkg, "START") != null }.getOrDefault(false)
+
+    /** null：客户端不是这个 Clash 控制方式，继续走通用适配。 */
+    fun trySilentClashStart(ctx: Context, pkg: String): Boolean? {
+        val control = runCatching { clashControl(ctx, pkg, "START") }.getOrNull() ?: return null
+        return try {
+            if (!hasVpnConsent(ctx, pkg)) return false
+            Packages.unstop(pkg)
+            sendClashControl(ctx, control)
+            ModuleLog.append(ctx, "silent start: $pkg via ${control.action}")
+            true
+        } catch (t: Throwable) {
+            ModuleLog.append(ctx, "silent Clash start failed for $pkg: $t")
+            false
+        }
+    }
+
+    /** 只启动透明控制组件或 VPN 服务。 */
+    fun startSilently(ctx: Context, pkg: String): Boolean = try {
+        trySilentClashStart(ctx, pkg) ?: (hasVpnConsent(ctx, pkg) && startVpnService(ctx, pkg))
+    } catch (t: Throwable) {
+        ModuleLog.append(ctx, "silent start failed for $pkg: $t")
+        false
+    }
 
     /** 记住哪些客户端需要走外部控制，下次打开应用直接走这条路径，不用再等 always-on 超时 */
     private const val KEY = "vpn_autoswitch_external_pkgs"
@@ -724,6 +788,7 @@ internal object ExternalControl {
      */
     fun hasExternalStart(ctx: Context, pkg: String): Boolean {
         if (pkg.isEmpty()) return false
+        if (hasSilentClashControl(ctx, pkg)) return true
         return startSuffixes(pkg).any { suffix ->
             try {
                 ctx.packageManager.resolveActivity(
@@ -847,6 +912,24 @@ internal object ExternalControl {
         unsupported: MutableSet<String>
     ): Boolean {
         if (pkg.isEmpty() || suffixes.isEmpty()) return false
+
+        val clashVerb = when {
+            "action.START_CLASH" in suffixes -> "START"
+            "action.STOP_CLASH" in suffixes -> "STOP"
+            else -> null
+        }
+        if (clashVerb != null) {
+            try {
+                val control = clashControl(ctx, pkg, clashVerb)
+                if (control != null) {
+                    sendClashControl(ctx, control)
+                    ModuleLog.append(ctx, "external control: ${control.action} ($pkg)")
+                    return true
+                }
+            } catch (t: Throwable) {
+                ModuleLog.append(ctx, "Clash external control failed: $t")
+            }
+        }
 
         var missing = 0
         var freshMiss = false

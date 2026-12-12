@@ -32,6 +32,9 @@ internal fun Engine.turnOff(reason: String) {
     // 命中组已经是 B，隧道还挂在 A 上，照配置关等于关掉一个还没起来的客户端，
     // A 一直留着，B 永远起不来。
     val running = resolveActivePkg(ctx, raw).ifEmpty { raw.vpnPackage }
+    if (isManualClientUse(running) ||
+        (pendingTargetLaunch != null && offAppForeground == null && !wifiSuppressed)
+    ) return
     // activeRuleId 空串就是默认组，别写成 ifEmpty { null }：null 在 forClient 里是
     // 「没指定、按包名猜」，默认组和某个规则组共用同一客户端时会拿到那个组的应用清单
     val cfg = raw.forClient(running, activeRuleId)
@@ -50,7 +53,7 @@ internal fun Engine.turnOff(reason: String) {
             SystemClock.elapsedRealtime() - lastOffAt
         },
     )
-    chainForceStopAllowed = !wasUserOff
+    chainForceStopAllowed = !wasUserOff && !raw.launchVpnBeforeTarget
     // 取消尚未执行的关闭任务，避免同一次关闭派生多条验证链
     offToken++
     // 手动连上的 VPN 没有接管标记，也要提示「已关闭」。
@@ -171,12 +174,13 @@ internal fun Engine.canTouchVpn(ctx: Context): Boolean =
 
 /** 关闭链仍然有效：代次没变、VPN 包没换、当前仍允许操作 VPN。 */
 internal fun Engine.closeChainValid(ctx: Context, expectedPackage: String, generation: Int): Boolean {
+    if (isManualClientUse(expectedPackage) || pendingTargetLaunch?.client == expectedPackage) return false
     val current = ConfigRepo.get(ctx)
     return EnginePolicy.isCloseChainValid(
         generation = generation,
         currentGeneration = offGeneration,
         expectedVpnPackage = expectedPackage,
-        currentVpnPackage = current.vpnPackage,
+        currentVpnPackage = expectedPackage.takeIf { it in current.knownClients() }.orEmpty(),
         canTouchVpn = canTouchVpn(ctx),
     )
 }

@@ -44,6 +44,11 @@ internal fun Engine.handleForeground(pkg: String) {
     // 从 VPN 客户端本身退回来也不算：用户多半是刚在里面点了断开，别立刻给他连回去。
     val freshOpen = EnginePolicy.isFreshOpen(lastForeground, pkg, cfg.vpnPackage)
     lastForeground = pkg
+    if (pkg in raw.knownClients()) return
+    if (pkg == deferredFallbackPackage && !hasVpnTransport(ctx)) {
+        aliveTargets.add(pkg)
+        return
+    }
     val foregroundKind = EnginePolicy.foregroundKind(pkg, cfg.targets, raw.offTargets)
 
     if (!raw.enabled || !raw.hasAnyClient()) {
@@ -169,6 +174,7 @@ internal fun Engine.logForeground(ctx: Context, pkg: String, freshOpen: Boolean)
 }
 
 internal fun Engine.handleProcessDied(pkg: String, detail: String? = null) {
+    if (pkg == deferredFallbackPackage) deferredFallbackPackage = null
     if (automationPaused) return
     if (pkg == offAppForeground) {
         offAppForeground = null
@@ -346,6 +352,7 @@ internal fun Engine.scheduleTaskRecheck(ctx: Context, cfg: Config, pkg: String) 
 }
 
 internal fun Engine.applyTaskRemoval(ctx: Context, cfg: Config, pkg: String) {
+    if (pkg == deferredFallbackPackage) deferredFallbackPackage = null
     val wasForeground = lastForegroundTarget == pkg
     // 另一目标正停在前台时保留会话，避免把用户还在用的那个一起断掉
     val anotherInFront = EnginePolicy.anotherTargetInForeground(lastForeground, pkg, aliveTargets)

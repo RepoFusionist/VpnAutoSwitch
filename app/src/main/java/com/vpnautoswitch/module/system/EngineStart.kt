@@ -40,6 +40,12 @@ internal fun Engine.ensureVpn(
     origin: String? = null,
     rule: VpnRule? = null,
 ) {
+    if (pendingTargetLaunch != null || isManualClientUse(cfg.vpnPackage)) return
+    if (deferredFallbackPackage != null &&
+        (origin == deferredFallbackPackage || lastForeground == deferredFallbackPackage) &&
+        !hasVpnTransport(ctx)
+    ) return
+    val allowUi = cfg.allowVpnUi && !cfg.launchVpnBeforeTarget
     // 记下这一轮在拉谁。关闭和切换都以它为准：切换中途配置里「命中的组」和
     // 「正在跑的客户端」正好相反，靠配置反推会关错人
     activePkg = cfg.vpnPackage
@@ -366,6 +372,20 @@ internal fun Engine.ensureVpn(
 
     val externalMode = ExternalControl.modeOf(ctx, cfg.vpnPackage)
 
+    // 某些桌面/最近任务直接恢复 Activity，不会走图标启动 hook。
+    // 这条路径也优先让 Clash 自己启动服务，避免直接启 TunService 被 ROM 拒绝。
+    if (cfg.launchVpnBeforeTarget && ExternalControl.hasSilentClashControl(ctx, cfg.vpnPackage)) {
+        if (externalAttempts >= MAX_EXTERNAL_ATTEMPTS ||
+            !EnginePolicy.cooldownReady(now, lastStartAt, EXTERNAL_INIT_GRACE_MS)
+        ) return
+        externalAttempts++
+        lastStartAt = now
+        if (ExternalControl.trySilentClashStart(ctx, cfg.vpnPackage) != true) {
+            noteFailure(ctx, cfg)
+        }
+        return
+    }
+
     // 已经确认这个客户端不响应 always-on：不再写常驻 VPN 设置（避免 unbind 干扰）
     if (externalMode != null) {
         // 上一次关闭只要走过强停，这个包就处在 stopped 状态，系统会拒绝为它启动
@@ -419,7 +439,7 @@ internal fun Engine.ensureVpn(
         // 这个客户端连着两轮都只能靠界面连上：静默那两次注定白等（每次 4 秒初始化宽限），
         // 直接开界面。关掉「允许短暂打开客户端界面」时仍归静默，这里不能替用户做决定。
         val skipSilent =
-            cfg.allowVpnUi &&
+            allowUi &&
                 ExternalControl.silentFails(ctx, cfg.vpnPackage) >= ExternalControl.SILENT_FAIL_LIMIT
         if (externalMode == "service" || (!skipSilent && externalAttempts <= SILENT_START_ATTEMPTS)) {
             markPendingExternalMode("service")
@@ -444,7 +464,7 @@ internal fun Engine.ensureVpn(
                         "pinned service failed $rounds rounds -> dropping the pin, " +
                             "trying the full fallback chain",
                     )
-                    val scheme = if (cfg.allowVpnUi) {
+                    val scheme = if (allowUi) {
                         ExternalControl.startModeWithUi(ctx, cfg.vpnPackage)
                     } else {
                         // 用户没允许弹界面，就只试外部控制入口和服务——START_CLASH
@@ -487,7 +507,7 @@ internal fun Engine.ensureVpn(
             }
             // 换路成功时 pendingExternalMode 已经不是 service，别再排一次服务启动
             if (pendingExternalMode == "service") scheduleDelayedServiceStart(ctx, cfg)
-        } else if (cfg.allowVpnUi) {
+        } else if (allowUi) {
             // 两次静默都没连上，才按「外部控制入口 → 服务 → 界面」的顺序兜底。
             // 回来的值决定记什么：只有真的开了界面才记 activity，否则下一轮
             // 又会因为这条错误记录去弹界面。
@@ -584,7 +604,7 @@ internal fun Engine.ensureVpn(
                     lastExternalAt = now
                     lastStartAt = now
                     log(ctx, LogCat.START, "known client: start via $mode")
-                } else if (cfg.allowVpnUi && ExternalControl.openUi(ctx, cfg.vpnPackage)) {
+                } else if (allowUi && ExternalControl.openUi(ctx, cfg.vpnPackage)) {
                     uiShownAt = SystemClock.elapsedRealtime()
                     lastStartAt = now
                     markPendingExternalMode("activity")
